@@ -56,6 +56,52 @@ main { padding: 14px; max-width: 720px; margin: 0 auto; }
   cursor: pointer;
 }
 .file-btn input { display: none; }
+.file-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.file-bar .file-btn { margin: 0; padding: 12px 8px; font-size: 14px; }
+.file-bar .clear-btn {
+  border: 0;
+  border-radius: 12px;
+  padding: 12px 8px;
+  font-size: 14px;
+  font-weight: 600;
+  background: #f1f3f8;
+  color: var(--muted);
+  cursor: pointer;
+}
+.file-ul {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fafcff;
+}
+.file-ul li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.file-ul li:first-child { border-top: 0; }
+.file-ul .n { flex: 1; min-width: 0; word-break: break-all; }
+.file-ul button {
+  border: 0;
+  background: #ffe8e8;
+  color: #e5484d;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 12px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
 .muted { color: var(--muted); font-size: 13px; margin-top: 10px; word-break: break-all; }
 .field-label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
 .mt { margin-top: 12px; }
@@ -74,24 +120,61 @@ textarea, input[type="text"] {
   border: 0; background: transparent; color: var(--blue);
   font-size: 13px; font-weight: 600; cursor: pointer;
 }
-.brand-box { display: grid; gap: 8px; }
-.brand-item {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 8px;
-  align-items: center;
+.portion-box { display: grid; gap: 10px; }
+.portion-card {
   border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 10px 12px;
-  color: var(--text);
-  font-size: 14px;
+  border-radius: 14px;
+  padding: 12px;
+  background: #fafcff;
 }
-.brand-item label { display: flex; align-items: center; gap: 8px; }
+.portion-card h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.portion-card h3 button {
+  border: 0;
+  background: #ffe8e8;
+  color: #e5484d;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.portion-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.portion-name input[type="text"] { flex: 1; }
+.brand-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  margin-top: 6px;
+  background: #fff;
+  font-size: 13px;
+}
+.brand-item label { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.brand-item .lim {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
 .brand-item input[type="number"] {
-  width: 72px;
+  width: 64px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 8px;
+  padding: 6px;
   font-size: 14px;
 }
 .primary {
@@ -232,11 +315,15 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       <p style="margin:8px 0 0;color:#6b7a99;font-size:12px;line-height:1.45">说明：Netlify 在 iOS 14.8 会报 at is not a function，那是网站不兼容，不是你的文件坏了。本页已内置表格组件+兼容补丁，可用流量，不依赖电脑。</p>
     </section>
     <section class="card">
-      <label class="file-btn">
-        <input id="fileInput" type="file" accept=".xlsx,.xlsm,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple />
-        选择表格（可多选）
-      </label>
-      <div id="fileList" class="muted">还没选文件</div>
+      <div class="file-bar">
+        <label class="file-btn" id="pickLabel">
+          <input id="fileInput" type="file" accept=".xlsx,.xlsm,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple />
+          <span id="pickText">添加表格</span>
+        </label>
+        <button type="button" class="clear-btn" id="btnClearFiles">清空已选</button>
+      </div>
+      <div id="fileList" class="muted">还没选文件（可反复添加，不会覆盖）</div>
+      <ul id="fileUl" class="file-ul" style="display:none"></ul>
     </section>
     <section class="card">
       <label class="field-label">关键字（一行一个，靠前优先）</label>
@@ -250,15 +337,11 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     </section>
     <section class="card">
       <div class="row between">
-        <span class="field-label">品牌与本份行数</span>
-        <button type="button" id="btnSelectAll" class="linkish">全选</button>
+        <span class="field-label">分份导出（同电脑版）</span>
+        <button type="button" id="btnAddPortion" class="linkish">添加一份</button>
       </div>
-      <div id="brandBox" class="brand-box muted">先选表格，这里会出品牌数量</div>
-      <label class="field-label mt">导出文件名</label>
-      <div class="name-row">
-        <input id="outName" type="text" value="第1份" />
-        <span>.xlsx</span>
-      </div>
+      <p class="muted" style="margin-top:4px">每份勾品牌、填本份行数；空着=该品牌剩余。可多份，点一次生成多个表。</p>
+      <div id="portionBox" class="portion-box muted">先选表格，再点「添加一份」</div>
     </section>
     <button type="button" id="btnRun" class="primary">开始排列并下载</button>
     <pre id="log" class="log">就绪。先从「文件」选表。</pre>
@@ -277,6 +360,7 @@ const HEADER_RE = /^(.+?)(\d+)个$/;
 let GEO = { PROVINCES: [], CITY_TO_PROVINCE: {}, PROVINCE_COLOR_HEX: [] };
 let sourceRows = [];
 let grouped = null;
+let portionEls = [];
 let selectedFiles = [];
 
 const $ = (id) => document.getElementById(id);
@@ -592,42 +676,307 @@ async function readExcelFile(file) {
   return sheetToRows(ws);
 }
 
-function renderBrands() {
-  const box = $("brandBox");
+function brandKeys() {
+  if (!grouped) return [];
+  const keywords = parseKeywords($("keywords").value);
+  return [...keywords, UNMATCHED].filter((k) => (grouped[k] || []).length);
+}
+
+function renderPortions() {
+  const box = $("portionBox");
   if (!grouped) {
-    box.className = "brand-box muted";
-    box.textContent = "先选表格，这里会出品牌数量";
+    box.className = "portion-box muted";
+    box.textContent = "先选表格，再点「添加一份」";
     return;
   }
-  const keywords = parseKeywords($("keywords").value);
-  const keys = [...keywords, UNMATCHED].filter((k) => (grouped[k] || []).length);
+  const keys = brandKeys();
   if (!keys.length) {
-    box.className = "brand-box muted";
+    box.className = "portion-box muted";
     box.textContent = "没有认出带号码的数据行";
     return;
   }
-  box.className = "brand-box";
-  box.innerHTML = keys
-    .map((key) => {
-      const n = grouped[key].length;
-      return `<div class="brand-item">
-        <label><input type="checkbox" data-brand="${key}" checked /> ${key} 共${n}个</label>
-        <input type="number" min="0" placeholder="本份行" data-limit="${key}" />
-      </div>`;
-    })
-    .join("");
+  if (!portionEls.length) {
+    box.className = "portion-box muted";
+    box.textContent = "点右上角「添加一份」开始勾品牌";
+    return;
+  }
+  box.className = "portion-box";
+  box.innerHTML = "";
+  portionEls.forEach((p, idx) => {
+    const card = document.createElement("div");
+    card.className = "portion-card";
+    card.dataset.idx = String(idx);
+    const head = document.createElement("h3");
+    head.innerHTML = `<span>第 ${idx + 1} 份</span>`;
+    const del = document.createElement("button");
+    del.type = "button";
+    del.textContent = "删除";
+    del.addEventListener("click", () => {
+      portionEls.splice(idx, 1);
+      renderPortions();
+    });
+    head.appendChild(del);
+    card.appendChild(head);
+
+    const nameRow = document.createElement("div");
+    nameRow.className = "portion-name";
+    const nameInp = document.createElement("input");
+    nameInp.type = "text";
+    nameInp.value = p.name || `第${idx + 1}份`;
+    nameInp.placeholder = "导出文件名";
+    nameInp.addEventListener("input", () => {
+      p.name = nameInp.value;
+    });
+    const selAll = document.createElement("button");
+    selAll.type = "button";
+    selAll.className = "linkish";
+    selAll.textContent = "全选";
+    selAll.addEventListener("click", () => {
+      keys.forEach((k) => {
+        p.checks[k] = true;
+      });
+      renderPortions();
+    });
+    nameRow.appendChild(nameInp);
+    nameRow.appendChild(document.createTextNode(".xlsx"));
+    nameRow.appendChild(selAll);
+    card.appendChild(nameRow);
+
+    keys.forEach((key) => {
+      const n = (grouped[key] || []).length;
+      const row = document.createElement("div");
+      row.className = "brand-item";
+      const lab = document.createElement("label");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = !!p.checks[key];
+      cb.addEventListener("change", () => {
+        p.checks[key] = cb.checked;
+      });
+      lab.appendChild(cb);
+      lab.appendChild(document.createTextNode(` ${key} 共${n}个`));
+      const lim = document.createElement("div");
+      lim.className = "lim";
+      lim.appendChild(document.createTextNode("本份"));
+      const num = document.createElement("input");
+      num.type = "number";
+      num.min = "0";
+      num.placeholder = "空=剩余";
+      num.value = p.limits[key] || "";
+      num.addEventListener("input", () => {
+        p.limits[key] = num.value.trim();
+      });
+      lim.appendChild(num);
+      row.appendChild(lab);
+      row.appendChild(lim);
+      card.appendChild(row);
+    });
+    box.appendChild(card);
+  });
 }
 
-async function onFilesPicked(files) {
-  selectedFiles = [...files];
+function addPortion(precheckAll) {
+  if (!grouped) {
+    log("请先选表格");
+    return;
+  }
+  const keys = brandKeys();
+  if (!keys.length) {
+    log("没有可导出的品牌");
+    return;
+  }
+  const p = { name: `第${portionEls.length + 1}份`, checks: {}, limits: {} };
+  keys.forEach((k) => {
+    p.checks[k] = !!precheckAll;
+    p.limits[k] = "";
+  });
+  portionEls.push(p);
+  renderPortions();
+}
+
+function planTakes() {
+  const takes = {};
+  const keys = brandKeys();
+  for (const key of keys) {
+    const total = (grouped[key] || []).length;
+    const checked = [];
+    portionEls.forEach((portion, index) => {
+      if (!portion.checks[key]) return;
+      checked.push({ index, raw: String(portion.limits[key] || "").trim() });
+    });
+    if (!checked.length) continue;
+    let explicit = 0;
+    const blanks = [];
+    for (const { index, raw } of checked) {
+      if (!raw) {
+        blanks.push(index);
+        continue;
+      }
+      if (!/^\d+$/.test(raw) || Number(raw) <= 0) {
+        return { takes: null, err: `第 ${index + 1} 份的${key}要填正整数。` };
+      }
+      explicit += Number(raw);
+    }
+    if (blanks.length > 1) {
+      return { takes: null, err: `${key}有多份没填行数。只能留一份空着，表示剩下的归它。` };
+    }
+    if (explicit > total) {
+      return { takes: null, err: `${key}一共 ${total} 个，各份填的加起来是 ${explicit} 个，超过了。` };
+    }
+    const rest = total - explicit;
+    for (const { index, raw } of checked) {
+      takes[`${index}\0${key}`] = raw ? Number(raw) : rest;
+    }
+  }
+  return { takes, err: "" };
+}
+
+function allocateBrandItems(items, portionTakes) {
+  const result = {};
+  const need = {};
+  portionTakes.forEach(([idx, take]) => {
+    result[idx] = [];
+    if (take > 0) need[idx] = take;
+  });
+  if (!Object.keys(need).length) return result;
+  const pools = new Map(groupItemsByProvince(items));
+  const titles = [...pools.keys()].sort((a, b) => pools.get(b).length - pools.get(a).length);
+  for (const title of titles) {
+    const chunk = pools.get(title);
+    const size = chunk.length;
+    if (size <= 0) continue;
+    const cands = Object.keys(need)
+      .map(Number)
+      .filter((idx) => need[idx] >= size);
+    if (!cands.length) continue;
+    const pick = cands.reduce((best, idx) => (need[idx] > need[best] ? idx : best));
+    result[pick].push(...chunk);
+    need[pick] -= size;
+    pools.set(title, []);
+  }
+  let leftovers = [...pools.entries()].filter(([, chunk]) => chunk.length);
+  for (const idx of Object.keys(need).map(Number)) {
+    let left = need[idx];
+    if (left <= 0) continue;
+    const kept = [];
+    for (const [title, chunk] of leftovers) {
+      if (left <= 0) {
+        kept.push([title, chunk]);
+        continue;
+      }
+      if (chunk.length <= left) {
+        result[idx].push(...chunk);
+        left -= chunk.length;
+      } else {
+        result[idx].push(...chunk.slice(0, left));
+        kept.push([title, chunk.slice(left)]);
+        left = 0;
+      }
+    }
+    need[idx] = left;
+    leftovers = kept.filter(([, chunk]) => chunk.length);
+  }
+  for (const idx of Object.keys(result)) {
+    result[idx] = flattenByProvince(result[idx]);
+  }
+  return result;
+}
+
+function allocateAllBrands(takes) {
+  const byBrand = {};
+  for (const [tok, take] of Object.entries(takes)) {
+    if (take <= 0) continue;
+    const [idxStr, key] = tok.split("\0");
+    const portionIdx = Number(idxStr);
+    (byBrand[key] ||= []).push([portionIdx, take]);
+  }
+  const out = {};
+  for (const [key, portionTakes] of Object.entries(byBrand)) {
+    out[key] = allocateBrandItems(grouped[key] || [], portionTakes);
+  }
+  return out;
+}
+
+function buildPlans(takes) {
+  const allocated = allocateAllBrands(takes);
+  return portionEls.map((portion, index) => {
+    const sliced = {};
+    let any = false;
+    for (const key of brandKeys()) {
+      const items = (allocated[key] && allocated[key][index]) || [];
+      if (!items.length) continue;
+      sliced[key] = items;
+      any = true;
+    }
+    return { index, sliced, name: portion.name || `第${index + 1}份`, any };
+  });
+}
+
+function crossPortionPhoneDups(plans) {
+  const owner = {};
+  for (const { sliced, name, index } of plans) {
+    const label = (name || `第${index + 1}份`).trim() || `第${index + 1}份`;
+    for (const [key, items] of Object.entries(sliced)) {
+      for (const item of items) {
+        if (!item.phone) continue;
+        (owner[item.phone] ||= []).push(`${label}/${key}`);
+      }
+    }
+  }
+  const lines = [];
+  for (const [phone, places] of Object.entries(owner)) {
+    const uniq = [...new Set(places)];
+    if (uniq.length > 1) lines.push(`${phone} → ${uniq.join(" 且 ")}`);
+  }
+  return lines;
+}
+
+function fileKey(f) {
+  return [f.name || "", f.size || 0, f.lastModified || 0].join("|");
+}
+
+function refreshFileListUi() {
+  const tip = $("fileList");
+  const ul = $("fileUl");
+  const pickText = $("pickText");
+  if (pickText) pickText.textContent = selectedFiles.length ? "继续添加表格" : "添加表格";
+  if (!selectedFiles.length) {
+    tip.textContent = "还没选文件（可反复添加，不会覆盖）";
+    ul.style.display = "none";
+    ul.innerHTML = "";
+    return;
+  }
+  tip.textContent = `已添加 ${selectedFiles.length} 个文件（可继续添加，不会覆盖）`;
+  ul.style.display = "block";
+  ul.innerHTML = "";
+  selectedFiles.forEach((f, idx) => {
+    const li = document.createElement("li");
+    const n = document.createElement("div");
+    n.className = "n";
+    n.textContent = `${idx + 1}. ${f.name || "未命名"}`;
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.textContent = "移除";
+    rm.addEventListener("click", () => {
+      selectedFiles.splice(idx, 1);
+      reloadFromSelectedFiles();
+    });
+    li.appendChild(n);
+    li.appendChild(rm);
+    ul.appendChild(li);
+  });
+}
+
+async function reloadFromSelectedFiles() {
+  refreshFileListUi();
   if (!selectedFiles.length) {
     sourceRows = [];
     grouped = null;
-    $("fileList").textContent = "还没选文件";
-    renderBrands();
+    portionEls = [];
+    renderPortions();
+    log("已清空文件");
     return;
   }
-  $("fileList").textContent = selectedFiles.map((f) => f.name).join("\n");
   log("正在读表…");
   const rows = [];
   for (const file of selectedFiles) {
@@ -646,28 +995,31 @@ async function onFilesPicked(files) {
   const total = Object.values(grouped).reduce((s, arr) => s + arr.length, 0);
   lines.push(`合计：${total} 条`);
   log(lines.join("\n"));
-  renderBrands();
+  if (!portionEls.length) addPortion(true);
+  else renderPortions();
 }
 
-function collectPlan() {
-  const checks = [...document.querySelectorAll("#brandBox input[type=checkbox]")];
-  const plan = [];
-  for (const cb of checks) {
-    if (!cb.checked) continue;
-    const key = cb.dataset.brand;
-    const limitInput = [...document.querySelectorAll("#brandBox input[data-limit]")].find((el) => el.dataset.limit === key);
-    const raw = limitInput ? limitInput.value.trim() : "";
-    const all = (grouped[key] || []).length;
-    let take = all;
-    if (raw !== "") {
-      const n = Number(raw);
-      if (!Number.isInteger(n) || n < 0) throw new Error(`${key} 的本份行数要填整数`);
-      take = Math.min(n, all);
-    }
-    if (take > 0) plan.push({ key, take });
+async function onFilesPicked(files) {
+  const incoming = [...files];
+  if (!incoming.length) return;
+  const seen = {};
+  selectedFiles.forEach((f) => {
+    seen[fileKey(f)] = true;
+  });
+  let added = 0;
+  incoming.forEach((f) => {
+    const k = fileKey(f);
+    if (seen[k]) return;
+    seen[k] = true;
+    selectedFiles.push(f);
+    added += 1;
+  });
+  if (!added) {
+    log("这些文件已经在列表里了");
+    refreshFileListUi();
+    return;
   }
-  if (!plan.length) throw new Error("请至少勾选一个品牌");
-  return plan;
+  await reloadFromSelectedFiles();
 }
 
 function dupNote(excelRow, sameRows) {
@@ -677,16 +1029,19 @@ function dupNote(excelRow, sameRows) {
   return `与第${others.join("、")}行重复`;
 }
 
-async function buildWorkbook(plan) {
+async function buildWorkbookFromSliced(sliced) {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("全数据");
   let excelRow = 1;
   let maxCols = 6;
   const titleFill = "D6E6F5";
   const dupFill = "FFE699";
+  let total = 0;
 
-  for (const { key, take } of plan) {
-    let items = flattenByProvince((grouped[key] || []).slice(0, take));
+  for (const key of brandKeys()) {
+    const items = sliced[key] || [];
+    if (!items.length) continue;
+    total += items.length;
     const width = Math.max(6, ...items.map((it) => recordFields(it).length));
     maxCols = Math.max(maxCols, width + 1);
     const dataStart = excelRow + 1;
@@ -742,7 +1097,7 @@ async function buildWorkbook(plan) {
   for (let c = 1; c <= maxCols; c++) {
     ws.getColumn(c).width = widths[c - 1] || 18;
   }
-  return wb;
+  return { wb, total };
 }
 
 function downloadBlob(blob, filename) {
@@ -756,23 +1111,44 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
 async function runExport() {
   if (!grouped) {
     log("请先选择表格");
     return;
   }
+  if (!portionEls.length) {
+    log("请先点「添加一份」");
+    return;
+  }
   const btn = $("btnRun");
   btn.disabled = true;
   try {
-    const plan = collectPlan();
-    let name = ($("outName").value || "第1份").trim().replace(/[\\/:*?"<>|]+/g, "_");
-    if (!name.toLowerCase().endsWith(".xlsx")) name += ".xlsx";
-    log("正在生成…");
-    const wb = await buildWorkbook(plan);
-    const buf = await wb.xlsx.writeBuffer();
-    downloadBlob(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), name);
-    const total = plan.reduce((s, p) => s + p.take, 0);
-    log(`已生成 ${name}\n品牌 ${plan.length} 个 · 导出 ${total} 条\n可在「文件」里找到下载，再分享回 QQ`);
+    const { takes, err } = planTakes();
+    if (err) throw new Error(err);
+    if (!takes || !Object.keys(takes).length) throw new Error("请至少在某一份里勾选品牌");
+    const plans = buildPlans(takes).filter((p) => p.any);
+    if (!plans.length) throw new Error("各份都没有分到数据");
+    const cross = crossPortionPhoneDups(plans);
+    if (cross.length) {
+      throw new Error("各份之间出现了同一号码，不能导出：\n" + cross.slice(0, 12).join("\n"));
+    }
+    log(`正在生成 ${plans.length} 份…`);
+    const done = [];
+    for (let i = 0; i < plans.length; i++) {
+      const { sliced, name, index } = plans[i];
+      let fname = String(name || `第${index + 1}份`).trim().replace(/[\\/:*?"<>|]+/g, "_") || `第${index + 1}份`;
+      if (!fname.toLowerCase().endsWith(".xlsx")) fname += ".xlsx";
+      const { wb, total } = await buildWorkbookFromSliced(sliced);
+      const buf = await wb.xlsx.writeBuffer();
+      downloadBlob(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), fname);
+      done.push(`${fname}（${total}条）`);
+      if (i < plans.length - 1) await sleep(450);
+    }
+    log(`已生成 ${done.length} 份：\n${done.join("\n")}\n可在「文件」里找到下载`);
   } catch (err) {
     log(`失败：${err.message || err}`);
   } finally {
@@ -782,19 +1158,27 @@ async function runExport() {
 
 async function boot() {
   GEO = __GEO_DATA__;
-  $("fileInput").addEventListener("change", (e) => onFilesPicked(e.target.files || []));
+  $("fileInput").addEventListener("change", (e) => {
+    const files = e.target.files || [];
+    onFilesPicked(files).finally(() => {
+      // 清空 input，否则同名文件再次选择可能不触发 change
+      e.target.value = "";
+    });
+  });
+  $("btnClearFiles").addEventListener("click", () => {
+    selectedFiles = [];
+    reloadFromSelectedFiles();
+  });
   $("keywords").addEventListener("change", () => {
     if (!sourceRows.length) return;
     grouped = groupRows(sourceRows, parseKeywords($("keywords").value));
-    renderBrands();
+    portionEls = [];
+    addPortion(true);
   });
-  $("btnSelectAll").addEventListener("click", () => {
-    const boxes = [...document.querySelectorAll("#brandBox input[type=checkbox]")];
-    if (!boxes.length) return;
-    const turnOn = !boxes.every((b) => b.checked);
-    boxes.forEach((b) => (b.checked = turnOn));
-  });
+  $("btnAddPortion").addEventListener("click", () => addPortion(false));
   $("btnRun").addEventListener("click", runExport);
+  refreshFileListUi();
+  renderPortions();
 }
 
 boot();
