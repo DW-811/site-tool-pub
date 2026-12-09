@@ -177,6 +177,21 @@ textarea, input[type="text"] {
   padding: 6px;
   font-size: 14px;
 }
+.col-pick .hint { color: var(--muted); font-size: 12px; margin: 4px 0 8px; }
+.col-pick .tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.col-pick .cols { display: flex; flex-wrap: wrap; gap: 8px; }
+.col-pick label.chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  margin: 0; padding: 7px 10px; border: 1px solid var(--line);
+  border-radius: 999px; background: #f7faff; color: var(--text);
+  font-size: 12px; cursor: pointer; user-select: none; max-width: 100%;
+}
+.col-pick label.chip.extra { background: #fff7f0; border-color: #f0d2b0; }
+.col-pick label.chip input { width: auto; margin: 0; accent-color: var(--blue); }
+.col-pick label.chip .samp {
+  color: var(--muted); max-width: 88px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
 .primary {
   width: 100%;
   border: 0;
@@ -343,6 +358,17 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       <p class="muted" style="margin-top:4px">每份勾品牌、填本份行数；空着=该品牌剩余。可多份，点一次生成多个表。</p>
       <div id="portionBox" class="portion-box muted">先选表格，再点「添加一份」</div>
     </section>
+    <section class="card col-pick">
+      <div class="row between">
+        <span class="field-label">导出保留列</span>
+        <span class="tools">
+          <button type="button" id="btnColsAll" class="linkish">全选</button>
+          <button type="button" id="btnColsStd" class="linkish">只留标准列</button>
+        </span>
+      </div>
+      <p class="hint">勾选要留下的列。标准列是省份/号码/ICCID/PUK/归属/品牌；后面像「12.9安排」「社会」这类多余列默认不导出，不用再开 WPS 删。</p>
+      <div id="exportColBox" class="cols muted">先选表格，这里会出列勾选</div>
+    </section>
     <button type="button" id="btnRun" class="primary">开始排列并下载</button>
     <pre id="log" class="log">就绪。先从「文件」选表。</pre>
   </main>
@@ -362,6 +388,8 @@ let sourceRows = [];
 let grouped = null;
 let portionEls = [];
 let selectedFiles = [];
+const STD_COL_LABELS = ["省份", "号码", "ICCID", "PUK", "归属", "品牌"];
+const STD_COL_COUNT = STD_COL_LABELS.length;
 
 const $ = (id) => document.getElementById(id);
 
@@ -608,11 +636,127 @@ function flattenByProvince(items) {
   return out;
 }
 
+function excelColLetter(index0) {
+  let n = index0 + 1;
+  let s = "";
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    s = String.fromCharCode(65 + rem) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
+}
+
 function recordFields(item) {
-  const fields = [provinceLabel(item.region), item.phone, item.iccid, item.puk, item.region, item.brand];
+  // 固定前 6 列，状态/多余列接在后面，方便按列勾选
+  const fields = [
+    provinceLabel(item.region),
+    item.phone,
+    item.iccid,
+    item.puk,
+    item.region,
+    item.brand,
+  ];
   if (item.status) fields.push(item.status);
-  fields.push(...item.rest);
+  fields.push(...(item.rest || []));
   return fields;
+}
+
+function filterFields(fields, keepIdx) {
+  if (!keepIdx || !keepIdx.length) return fields;
+  return keepIdx.map((i) => (i >= 0 && i < fields.length ? fields[i] || "" : ""));
+}
+
+function peekExportColumns() {
+  if (!grouped) return [];
+  let max = STD_COL_COUNT;
+  let sample = new Array(STD_COL_COUNT).fill("");
+  let hasStatus = false;
+  for (const key of brandKeys()) {
+    for (const item of grouped[key] || []) {
+      const fields = recordFields(item);
+      if (fields.length > max) max = fields.length;
+      for (let i = 0; i < fields.length; i++) {
+        if (!sample[i] && fields[i]) sample[i] = String(fields[i]);
+      }
+      if (item.status) hasStatus = true;
+    }
+  }
+  const cols = [];
+  for (let i = 0; i < max; i++) {
+    let label = STD_COL_LABELS[i] || "";
+    let extra = i >= STD_COL_COUNT;
+    if (!label) {
+      if (i === STD_COL_COUNT && hasStatus) {
+        label = "状态";
+        extra = false;
+      } else {
+        const restNo = i - STD_COL_COUNT - (hasStatus ? 1 : 0) + 1;
+        label = `多余${restNo > 0 ? restNo : i - STD_COL_COUNT + 1}`;
+        extra = true;
+      }
+    }
+    cols.push({
+      index: i,
+      letter: excelColLetter(i),
+      label,
+      sample: sample[i] || "",
+      extra,
+      checked: !extra,
+    });
+  }
+  return cols;
+}
+
+function renderExportCols() {
+  const box = $("exportColBox");
+  if (!box) return;
+  if (!grouped) {
+    box.className = "cols muted";
+    box.textContent = "先选表格，这里会出列勾选";
+    return;
+  }
+  const cols = peekExportColumns();
+  if (!cols.length) {
+    box.className = "cols muted";
+    box.textContent = "没有可导出的列";
+    return;
+  }
+  box.className = "cols";
+  box.innerHTML = "";
+  cols.forEach((c) => {
+    const lab = document.createElement("label");
+    lab.className = "chip" + (c.extra ? " extra" : "");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = String(c.index);
+    cb.dataset.col = String(c.index);
+    cb.checked = !!c.checked;
+    lab.appendChild(cb);
+    lab.appendChild(document.createTextNode(`${c.letter} ${c.label}`));
+    if (c.sample) {
+      const samp = document.createElement("span");
+      samp.className = "samp";
+      samp.textContent = c.sample;
+      lab.appendChild(samp);
+    }
+    box.appendChild(lab);
+  });
+}
+
+function selectedExportColIndexes() {
+  const boxes = [...document.querySelectorAll("#exportColBox input[type=checkbox]")];
+  if (!boxes.length) return null;
+  return boxes.filter((b) => b.checked).map((b) => Number(b.value)).filter((n) => Number.isInteger(n) && n >= 0);
+}
+
+function setExportColsMode(mode) {
+  const boxes = [...document.querySelectorAll("#exportColBox input[type=checkbox]")];
+  boxes.forEach((b) => {
+    const idx = Number(b.value);
+    if (mode === "all") b.checked = true;
+    else if (mode === "std") b.checked = idx < STD_COL_COUNT;
+  });
 }
 
 function hexDist(a, b) {
@@ -974,6 +1118,7 @@ async function reloadFromSelectedFiles() {
     grouped = null;
     portionEls = [];
     renderPortions();
+    renderExportCols();
     log("已清空文件");
     return;
   }
@@ -997,6 +1142,7 @@ async function reloadFromSelectedFiles() {
   log(lines.join("\n"));
   if (!portionEls.length) addPortion(true);
   else renderPortions();
+  renderExportCols();
 }
 
 async function onFilesPicked(files) {
@@ -1029,20 +1175,23 @@ function dupNote(excelRow, sameRows) {
   return `与第${others.join("、")}行重复`;
 }
 
-async function buildWorkbookFromSliced(sliced) {
+async function buildWorkbookFromSliced(sliced, keepIdx) {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("全数据");
   let excelRow = 1;
-  let maxCols = 6;
+  let maxCols = Math.max(1, (keepIdx && keepIdx.length) || STD_COL_COUNT);
   const titleFill = "D6E6F5";
   const dupFill = "FFE699";
   let total = 0;
+  // 省份是否还在导出列里（用于朗玛着色）
+  const keepProv = !keepIdx || keepIdx.includes(0);
 
   for (const key of brandKeys()) {
     const items = sliced[key] || [];
     if (!items.length) continue;
     total += items.length;
-    const width = Math.max(6, ...items.map((it) => recordFields(it).length));
+    const prepared = items.map((it) => filterFields(recordFields(it), keepIdx));
+    const width = Math.max(1, ...prepared.map((f) => f.length), keepIdx ? keepIdx.length : 0);
     maxCols = Math.max(maxCols, width + 1);
     const dataStart = excelRow + 1;
     const phoneRows = {};
@@ -1060,24 +1209,26 @@ async function buildWorkbookFromSliced(sliced) {
     }
     excelRow += 1;
 
-    const colorProvince = key.includes("朗玛") || key.includes("郎玛");
+    const colorProvince = keepProv && (key.includes("朗玛") || key.includes("郎玛"));
     const fills = colorProvince
       ? provinceFillsForSequence(items.map((it) => provinceLabel(it.region)))
       : {};
 
-    for (const item of items) {
-      const fields = recordFields(item);
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const fields = prepared[i];
       const same = phoneRows[item.phone] || [];
       const isDup = same.length > 1;
       const note = isDup ? dupNote(excelRow, same) : "";
       const row = ws.getRow(excelRow);
-      const provKey = fields[0] || UNKNOWN_REGION;
+      const provKey = provinceLabel(item.region) || UNKNOWN_REGION;
       for (let c = 0; c < fields.length; c++) {
         const cell = row.getCell(c + 1);
         cell.value = fields[c] || "";
         cell.font = { name: "微软雅黑", size: 11 };
         cell.numFmt = "@";
-        if (c === 0 && fills[provKey]) {
+        const isProvCol = keepIdx ? keepIdx[c] === 0 : c === 0;
+        if (isProvCol && fills[provKey]) {
           cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF" + fills[provKey] } };
         } else if (isDup) {
           cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF" + dupFill } };
@@ -1120,35 +1271,41 @@ async function runExport() {
     log("请先选择表格");
     return;
   }
-  if (!portionEls.length) {
-    log("请先点「添加一份」");
-    return;
-  }
-  const btn = $("btnRun");
-  btn.disabled = true;
-  try {
-    const { takes, err } = planTakes();
-    if (err) throw new Error(err);
-    if (!takes || !Object.keys(takes).length) throw new Error("请至少在某一份里勾选品牌");
-    const plans = buildPlans(takes).filter((p) => p.any);
-    if (!plans.length) throw new Error("各份都没有分到数据");
-    const cross = crossPortionPhoneDups(plans);
-    if (cross.length) {
-      throw new Error("各份之间出现了同一号码，不能导出：\n" + cross.slice(0, 12).join("\n"));
+    if (!portionEls.length) {
+      log("请先点「添加一份」");
+      return;
     }
-    log(`正在生成 ${plans.length} 份…`);
-    const done = [];
-    for (let i = 0; i < plans.length; i++) {
-      const { sliced, name, index } = plans[i];
-      let fname = String(name || `第${index + 1}份`).trim().replace(/[\\/:*?"<>|]+/g, "_") || `第${index + 1}份`;
-      if (!fname.toLowerCase().endsWith(".xlsx")) fname += ".xlsx";
-      const { wb, total } = await buildWorkbookFromSliced(sliced);
-      const buf = await wb.xlsx.writeBuffer();
-      downloadBlob(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), fname);
-      done.push(`${fname}（${total}条）`);
-      if (i < plans.length - 1) await sleep(450);
+    const keepIdx = selectedExportColIndexes();
+    if (keepIdx && !keepIdx.length) {
+      log("请至少勾选一列再导出");
+      return;
     }
-    log(`已生成 ${done.length} 份：\n${done.join("\n")}\n可在「文件」里找到下载`);
+    const btn = $("btnRun");
+    btn.disabled = true;
+    try {
+      const { takes, err } = planTakes();
+      if (err) throw new Error(err);
+      if (!takes || !Object.keys(takes).length) throw new Error("请至少在某一份里勾选品牌");
+      const plans = buildPlans(takes).filter((p) => p.any);
+      if (!plans.length) throw new Error("各份都没有分到数据");
+      const cross = crossPortionPhoneDups(plans);
+      if (cross.length) {
+        throw new Error("各份之间出现了同一号码，不能导出：\n" + cross.slice(0, 12).join("\n"));
+      }
+      log(`正在生成 ${plans.length} 份…`);
+      const done = [];
+      for (let i = 0; i < plans.length; i++) {
+        const { sliced, name, index } = plans[i];
+        let fname = String(name || `第${index + 1}份`).trim().replace(/[\\/:*?"<>|]+/g, "_") || `第${index + 1}份`;
+        if (!fname.toLowerCase().endsWith(".xlsx")) fname += ".xlsx";
+        const { wb, total } = await buildWorkbookFromSliced(sliced, keepIdx);
+        const buf = await wb.xlsx.writeBuffer();
+        downloadBlob(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), fname);
+        done.push(`${fname}（${total}条）`);
+        if (i < plans.length - 1) await sleep(450);
+      }
+      const colTip = keepIdx ? `保留 ${keepIdx.map(excelColLetter).join("")} 列` : "保留全部列";
+      log(`已生成 ${done.length} 份（${colTip}）：\n${done.join("\n")}\n可在「文件」里找到下载`);
   } catch (err) {
     log(`失败：${err.message || err}`);
   } finally {
@@ -1174,11 +1331,15 @@ async function boot() {
     grouped = groupRows(sourceRows, parseKeywords($("keywords").value));
     portionEls = [];
     addPortion(true);
+    renderExportCols();
   });
   $("btnAddPortion").addEventListener("click", () => addPortion(false));
+  $("btnColsAll").addEventListener("click", () => setExportColsMode("all"));
+  $("btnColsStd").addEventListener("click", () => setExportColsMode("std"));
   $("btnRun").addEventListener("click", runExport);
   refreshFileListUi();
   renderPortions();
+  renderExportCols();
 }
 
 boot();
