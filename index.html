@@ -355,7 +355,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         <span class="field-label">分份导出（同电脑版）</span>
         <button type="button" id="btnAddPortion" class="linkish">添加一份</button>
       </div>
-      <p class="muted" style="margin-top:4px">每份勾品牌、填本份行数；空着=该品牌剩余。可多份，点一次生成多个表。</p>
+      <p class="muted" style="margin-top:4px">每份勾品牌、填本份行数；空着=该品牌剩余。多份会打成一个 zip 一次下完（手机不会只下最后一份）。</p>
       <div id="portionBox" class="portion-box muted">先选表格，再点「添加一份」</div>
     </section>
     <section class="card col-pick">
@@ -1262,8 +1262,120 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-function sleep(ms) {
-  return new Promise((r) => setTimeout(r, ms));
+/* 手机 Safari 连续多次 a.download 只会留下最后一次；多份打成 zip 一次下完 */
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function u16(n) {
+  return new Uint8Array([n & 0xff, (n >>> 8) & 0xff]);
+}
+
+function u32(n) {
+  return new Uint8Array([n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff]);
+}
+
+function concatBytes(parts) {
+  let total = 0;
+  for (const p of parts) total += p.length;
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) {
+    out.set(p, off);
+    off += p.length;
+  }
+  return out;
+}
+
+function encodeZipName(name) {
+  // 文件名用 UTF-8；设 general purpose bit 11
+  return new TextEncoder().encode(String(name || "file"));
+}
+
+function zipStoreFiles(files) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+  for (const file of files) {
+    const nameBytes = encodeZipName(file.name);
+    const data = file.data instanceof Uint8Array ? file.data : new Uint8Array(file.data);
+    const crc = crc32(data);
+    const local = concatBytes([
+      u32(0x04034b50),
+      u16(20),
+      u16(0x0800), // UTF-8
+      u16(0), // store
+      u16(0),
+      u16(0),
+      u32(crc),
+      u32(data.length),
+      u32(data.length),
+      u16(nameBytes.length),
+      u16(0),
+      nameBytes,
+      data,
+    ]);
+    const central = concatBytes([
+      u32(0x02014b50),
+      u16(20),
+      u16(20),
+      u16(0x0800),
+      u16(0),
+      u16(0),
+      u16(0),
+      u32(crc),
+      u32(data.length),
+      u32(data.length),
+      u16(nameBytes.length),
+      u16(0),
+      u16(0),
+      u16(0),
+      u16(0),
+      u32(0),
+      u32(offset),
+      nameBytes,
+    ]);
+    localParts.push(local);
+    centralParts.push(central);
+    offset += local.length;
+  }
+  const centralDir = concatBytes(centralParts);
+  const end = concatBytes([
+    u32(0x06054b50),
+    u16(0),
+    u16(0),
+    u16(files.length),
+    u16(files.length),
+    u32(centralDir.length),
+    u32(offset),
+    u16(0),
+  ]);
+  return concatBytes([...localParts, centralDir, end]);
+}
+
+function uniquePortionFileName(rawName, index, used) {
+  let base = String(rawName || `第${index + 1}份`).trim().replace(/[\\/:*?"<>|]+/g, "_") || `第${index + 1}份`;
+  base = base.replace(/\.xlsx$/i, "");
+  let name = `${base}.xlsx`;
+  let n = 2;
+  while (used.has(name.toLowerCase())) {
+    name = `${base}_${n}.xlsx`;
+    n += 1;
+  }
+  used.add(name.toLowerCase());
+  return name;
 }
 
 async function runExport() {
@@ -1271,41 +1383,60 @@ async function runExport() {
     log("请先选择表格");
     return;
   }
-    if (!portionEls.length) {
-      log("请先点「添加一份」");
-      return;
+  if (!portionEls.length) {
+    log("请先点「添加一份」");
+    return;
+  }
+  const keepIdx = selectedExportColIndexes();
+  if (keepIdx && !keepIdx.length) {
+    log("请至少勾选一列再导出");
+    return;
+  }
+  const btn = $("btnRun");
+  btn.disabled = true;
+  try {
+    const { takes, err } = planTakes();
+    if (err) throw new Error(err);
+    if (!takes || !Object.keys(takes).length) throw new Error("请至少在某一份里勾选品牌");
+    const plans = buildPlans(takes).filter((p) => p.any);
+    if (!plans.length) throw new Error("各份都没有分到数据");
+    const cross = crossPortionPhoneDups(plans);
+    if (cross.length) {
+      throw new Error("各份之间出现了同一号码，不能导出：\n" + cross.slice(0, 12).join("\n"));
     }
-    const keepIdx = selectedExportColIndexes();
-    if (keepIdx && !keepIdx.length) {
-      log("请至少勾选一列再导出");
-      return;
+    log(`正在生成 ${plans.length} 份…`);
+    const done = [];
+    const zipFiles = [];
+    const usedNames = new Set();
+    for (let i = 0; i < plans.length; i++) {
+      const { sliced, name, index } = plans[i];
+      const fname = uniquePortionFileName(name, index, usedNames);
+      const { wb, total } = await buildWorkbookFromSliced(sliced, keepIdx);
+      const buf = await wb.xlsx.writeBuffer();
+      zipFiles.push({ name: fname, data: new Uint8Array(buf) });
+      done.push(`${fname}（${total}条）`);
+      log(`正在生成 ${plans.length} 份…已完成 ${i + 1}/${plans.length}`);
     }
-    const btn = $("btnRun");
-    btn.disabled = true;
-    try {
-      const { takes, err } = planTakes();
-      if (err) throw new Error(err);
-      if (!takes || !Object.keys(takes).length) throw new Error("请至少在某一份里勾选品牌");
-      const plans = buildPlans(takes).filter((p) => p.any);
-      if (!plans.length) throw new Error("各份都没有分到数据");
-      const cross = crossPortionPhoneDups(plans);
-      if (cross.length) {
-        throw new Error("各份之间出现了同一号码，不能导出：\n" + cross.slice(0, 12).join("\n"));
-      }
-      log(`正在生成 ${plans.length} 份…`);
-      const done = [];
-      for (let i = 0; i < plans.length; i++) {
-        const { sliced, name, index } = plans[i];
-        let fname = String(name || `第${index + 1}份`).trim().replace(/[\\/:*?"<>|]+/g, "_") || `第${index + 1}份`;
-        if (!fname.toLowerCase().endsWith(".xlsx")) fname += ".xlsx";
-        const { wb, total } = await buildWorkbookFromSliced(sliced, keepIdx);
-        const buf = await wb.xlsx.writeBuffer();
-        downloadBlob(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), fname);
-        done.push(`${fname}（${total}条）`);
-        if (i < plans.length - 1) await sleep(450);
-      }
-      const colTip = keepIdx ? `保留 ${keepIdx.map(excelColLetter).join("")} 列` : "保留全部列";
-      log(`已生成 ${done.length} 份（${colTip}）：\n${done.join("\n")}\n可在「文件」里找到下载`);
+    const colTip = keepIdx ? `保留 ${keepIdx.map(excelColLetter).join("")} 列` : "保留全部列";
+    if (zipFiles.length === 1) {
+      // 只有一份：直接下 xlsx
+      downloadBlob(
+        new Blob([zipFiles[0].data], {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        }),
+        zipFiles[0].name
+      );
+      log(`已生成 1 份（${colTip}）：\n${done.join("\n")}\n可在「文件」里找到下载`);
+    } else {
+      // 多份：打成一个 zip，手机一次下载就全有（避免 Safari 只留最后一次）
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, (m) => (m === "T" ? "_" : ""));
+      const zipName = `全数据并列_${plans.length}份_${stamp}.zip`;
+      const zipped = zipStoreFiles(zipFiles);
+      downloadBlob(new Blob([zipped], { type: "application/zip" }), zipName);
+      log(
+        `已生成 ${done.length} 份并打成压缩包（${colTip}）：\n${zipName}\n内含：\n${done.join("\n")}\n手机「文件」里解压即可，一次下全，不会只剩最后一份`
+      );
+    }
   } catch (err) {
     log(`失败：${err.message || err}`);
   } finally {
